@@ -1,7 +1,7 @@
 # pygndc API Reference
 
 This reference describes the public dataset, reader, encoder, backend-selection, and
-analysis APIs in pygndc 1.0.15.
+analysis APIs in pygndc.
 
 ## 1. Package-Level Functions
 
@@ -154,8 +154,7 @@ data:
 ```
 
 NPY and GeoTIFF inputs support the same spatial and temporal tiling, overlap
-and block settings on CPU and WGPU. Use `train_loss_type: MSE_RRMSE` to
-balance relative errors across bands with different signal levels.
+and block settings on CPU and WGPU.
 
 ## 3. `GNDCDataset`
 
@@ -203,9 +202,7 @@ large for the budget are loaded synchronously. `prefetch_stats` reports consumed
 reads, bytes, waiting time, and peak buffered bytes; waiting time includes
 preparation when enabled.
 
-GPU quantized loading does not reduce the float32 model's device-memory usage.
-Frame-indexed residual corrections are read for requested dates; formats without
-a date index retain their existing decoding behavior. Unreadable residual data
+Unreadable residual data
 raises `DecompressionError` instead of returning an incomplete reconstruction.
 
 ### Properties
@@ -480,7 +477,8 @@ Mask arrays use `True` for masked/NoData pixels.
 
 ## 5. Encoder API
 
-Encoder operations require a valid encoder license. Reader operations do not.
+Community encoding is free for noncommercial use. Reading and decoding
+do not require an encoder license.
 For an evaluation or commercial encoder license, contact `jianboqi@126.com`.
 
 ```python
@@ -560,15 +558,14 @@ Important fields include:
 | Group    | Fields                                                                                         |
 | -------- | ---------------------------------------------------------------------------------------------- |
 | Input    | `input_folder`, `dataset_mode`, `layout`, `data_scale`, `input_valid_range`                    |
-| Backend  | `train_mode`, `train_dtype`, `cords_norm_mode`                                                 |
+| Backend  | `train_mode`                                                 |
 | Training | `epochs`, `batch_size`, `lr`, `lr_hash`, `train_loss_type`                                     |
 | Model    | `xy_*`, `xyt_*`, `decoder_hidden`, `n_hidden_layers`, `disable_temporal`                         |
 | Sampling | `importance_sampling`, `imp_alpha`, `imp_warmup_frac`, `imp_refresh_epochs`                    |
 | Chunking | `tiled_enabled`, `xy_tile_size`, `t_tile_size`, `tile_overlap`, `t_tile_overlap`, `block_size` |
 | Output   | `output_model`, `quantization_bit`, `quantization_hybrid_ratio`, `mask_mode`, `save_residuals`, `residual_threshold`        |
 
-`train_mode` accepts `native_wgpu` and `native_cpu`. Automatic planning selects
-`native_wgpu`, `train_dtype="auto"`, MSE, `cords_norm_mode=3` and hybrid quantization.
+Use `train_mode="native_cpu"` for CPU encoding. The default is `native_wgpu`.
 
 ### `GNDCCompressor`
 
@@ -591,7 +588,6 @@ compressor.load_dataset_zarr(...)
 compressor.load_dataset_zarr_streaming(...)
 compressor.prepare_training_data_optimized(
     use_log=False,
-    norm_mode=3,
     force_zero_training=False,
     block_size=(1, 1),
 )
@@ -610,9 +606,6 @@ compressor.compute_quality_metrics(n_frames=24, batch_size=2**20)
 compressor.save_gndc(...)
 compressor.save_chunk_blob(...)
 ```
-
-Native training supports MSE and one Adam learning rate. `lr_hash` is accepted for
-configuration compatibility and is normalized to `lr`.
 
 ## 6. Licensing API
 
@@ -634,8 +627,8 @@ from pygndc.licensing import (
 | `license_status()`                          | Returns a `LicenseStatus` record                             |
 | `require_encoder_license()`                 | Raises `RuntimeError` unless encoder authorization is usable |
 
-Encoding requires an authentic license for the current machine with the encoder
-feature enabled and an expiry date that has not passed.
+These functions report the installed license. Community encoding remains available
+without a license file. Run `pygndc license status` to see the active mode.
 
 ## 7. Standalone Analysis Functions
 

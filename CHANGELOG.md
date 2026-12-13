@@ -1,5 +1,10 @@
 # Release notes
 
+## 1.0.16 — 2026-12-13
+
+- Community encoding is now available for noncommercial use without a
+  license file. Run `pygndc license status` to check the active mode.
+
 ## 1.0.15 — 2026-12-13
 
 - `compress -i` and `autoparam` target 5% of uncompressed sample bytes by

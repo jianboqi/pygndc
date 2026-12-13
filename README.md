@@ -1,5 +1,7 @@
 # pygndc
 
+**English** | [简体中文](README.zh-CN.md)
+
 **Geographic Neural Data Cube (GeoNDC)** is a binary Python SDK and an openly
 documented file format for compressed, queryable geospatial time-series data.
 
@@ -9,18 +11,18 @@ documented file format for compressed, queryable geospatial time-series data.
 
 GeoNDC compresses a GeoTIFF or a time series of aligned images into a
 `.gndc` file. Read a pixel, window, frame or time series without unpacking
-the entire archive. The native CPU and WGPU backends support the same files.
-Reading does not require an encoder license. Compression requires a valid
-encoder license.
+the entire archive.
+Community encoding is free for noncommercial use. Reading and decoding
+do not require an encoder license.
 
-## Quick start for 1.0.15
+## Quick start
 
 Use `python -m pip install -U pygndc` for the latest release on PyPI.
 If you downloaded a wheel, choose the file matching your Python version and platform.
 For example, on Windows x64 with CPython 3.12, run this in the wheel directory.
 
 ```bash
-python -m pip install ./pygndc-1.0.15-cp312-cp312-win_amd64.whl
+python -m pip install ./pygndc-1.0.16-cp312-cp312-win_amd64.whl
 pygndc --version
 ```
 
@@ -36,7 +38,7 @@ pygndc compress -i series/ -o series.gndc
 pygndc compress -i series/ -o compact.gndc --ratio 2%
 
 # Generate a configuration, edit it, then compress
-pygndc autoparam -i series/ -o series.yaml --ratio 5% --xy-tile-size 1024 --block-size 1
+pygndc autoparam -i series/ -o series.yaml --ratio 5% --block-size 1
 pygndc compress -c series.yaml -o tuned.gndc
 ```
 
@@ -60,9 +62,8 @@ with pygndc.open("series.gndc") as ds:
 Use `read()` for the stored mask and residual corrections.
 `interpolate()` always evaluates the selected curve, even on acquisition dates.
 Integers select frames. Floats such as `0.5` select normalized time.
-Hermite is the default. Linear and Hermite interpolate features before decoding.
-Smooth fits a trend to decoded observations and may suppress real rapid changes
-as well as outliers. Existing v0.9 and v1.0 files remain readable.
+Hermite is the default. Choose Linear for transitions between observations
+or Smooth to reduce the influence of outliers. Smooth may soften abrupt changes.
 
 ## Documentation
 
@@ -70,7 +71,7 @@ as well as outliers. Existing v0.9 and v1.0 files remain readable.
 - [Format v1.0 changes](FORMAT_v1_0.md) and [v0.9 base specification](FORMAT_SPECIFICATION.md)
 - [Reader and analysis tutorial](TUTORIAL.md) — task-oriented installation,
   reading, analysis, export, and CLI examples
-- [Encoder usage guide](ENCODE_TUTORIAL.md) — licensed encoding workflows and
+- [Encoder usage guide](ENCODE_TUTORIAL.md) — encoding workflows and
   configuration examples
 - [Python API reference](API_REFERENCE.md) — concise function, class, parameter,
   and return-value reference

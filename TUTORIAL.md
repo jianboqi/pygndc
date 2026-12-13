@@ -1,5 +1,7 @@
 # pygndc Tutorial: Reading and Analyzing `.gndc` Files
 
+**English** | [简体中文](TUTORIAL.zh-CN.md)
+
 This tutorial covers installation, backend selection, metadata, spatial and temporal
 queries, analysis helpers, export, and the desktop viewer. For the container specification, see
 [the v1.0 changes](FORMAT_v1_0.md) and [the v0.9 base format](FORMAT_SPECIFICATION.md).
@@ -13,12 +15,11 @@ pip install pygndc
 ```
 
 Prebuilt packages support Python 3.10–3.13 on Windows x86-64 and Linux x86-64
-with glibc 2.28 or newer. The standard wheel contains the native encoder and decoder. Native execution does not
-require PyTorch, Numba, a CUDA Toolkit, or runtime compilation. `native_wgpu` uses a
-Vulkan, DX12, or Metal adapter and falls back to `native_cpu` if WGPU is unavailable.
+with glibc 2.28 or newer. The default mode uses a compatible GPU
+when available and falls back to the CPU.
 
-Reading and decoding do not require an encoder license. Encoding requires a valid
-license for your machine; contact `jianboqi@126.com` for evaluation or commercial use.
+Community encoding is free for noncommercial use. Reading and decoding
+do not require an encoder license. Contact `jianboqi@126.com` for evaluation or commercial use.
 
 Install the optional viewer dependencies with:
 
@@ -26,12 +27,10 @@ Install the optional viewer dependencies with:
 pip install "pygndc[viewer]"
 ```
 
-## 2. Inference Backends
+## 2. Choose a device
 
-| Mode          | Runtime                | Device                     | Notes                                                 |
-| ------------- | ---------------------- | -------------------------- | ----------------------------------------------------- |
-| `native_wgpu` | Rust/WGPU              | Vulkan, DX12, or Metal GPU | Default; prefers a discrete GPU and falls back to CPU |
-| `native_cpu`  | Rust                   | CPU                        | Portable fallback                                     |
+Use `native_wgpu` (default) to prefer a discrete GPU or `native_cpu` to use
+the CPU.
 
 List visible WGPU adapters and select one before the first WGPU reader is created:
 
@@ -74,9 +73,7 @@ with pygndc.open("satellite.gndc", mode="native_cpu") as dataset:
     frame = dataset.read(time=0)
 ```
 
-Single-chunk and multi-chunk containers use the same high-level API. Chunk routing,
-spatial overlap blending, temporal segment selection, masks, and residual correction
-are handled by `GNDCDataset`.
+Use the same calls for a whole image or a tiled file. Only the requested region and time need to be specified.
 
 ## 4. Metadata
 
@@ -132,7 +129,7 @@ with pygndc.open("satellite.gndc") as dataset:
 `read()` accepts a frame index or an exact timestamp. It preserves the
 observed mask and stored residual corrections.
 
-### Continuous-time reconstruction in 1.0.15
+### Estimate values between observations
 
 ```python
 with pygndc.open("satellite.gndc") as dataset:
@@ -149,20 +146,13 @@ decoded observation, call `read()`.
 
 | Method | Behavior |
 | --- | --- |
-| `hermite` (default) | Cubic interpolation of XYT features using up to four valid dates. With two dates it reduces to linear. |
-| `linear` | Blends the two bracketing feature vectors before decoding. The output can be nonlinear in reflectance. |
-| `smooth` | Fits a local trend to decoded multiband observations with a 15-day scale, or 15 frames without timestamps. Isolated peaks and genuine rapid changes can both be attenuated. |
+| `hermite` (default) | Uses a cubic curve with up to four valid dates. With two dates it gives the same result as Linear. |
+| `linear` | Uses the two surrounding observations. Reflectance can vary nonlinearly between them. |
+| `smooth` | Reduces the influence of isolated peaks and may soften real rapid changes. |
 
-For Linear and Hermite, dynamic masks select valid neighbors per pixel
-within the current temporal chunk and its overlap. A gap on an acquisition
-date can be filled when valid observations bracket it. Outside the bracket
-the decoder uses the learned grid. These methods omit observed residual
-corrections. A static mask only identifies permanently missing pixels.
+For Linear and Hermite, a missing value on an acquisition date can be filled if the pixel has valid observations on both sides within the time segment and its overlap. Estimates outside the observed span are less reliable.
 
-Smooth uses dates with all bands valid and clamps outside each pixel's
-observed span. It decodes the time stack on the first query. Prefer a window
-or point for interactive work so subsequent dates can reuse cached tiles.
-Pixels with no valid observations remain missing.
+Smooth uses dates where all bands are valid. Outside the observed span it returns the nearest endpoint estimate. Pixels with no valid observations remain missing. Start with a point or a small window for interactive work.
 
 ### Point time series
 
@@ -172,8 +162,7 @@ with pygndc.open("satellite.gndc") as dataset:
     selected = dataset.series(latlng=(116.5, 39.9), bands=[0, 3])
 ```
 
-Windowed reads construct coordinates only for the requested area, so memory usage
-scales with the requested window rather than the full raster dimensions.
+For large rasters, request only the window you need to reduce memory use.
 
 ## 6. Analysis Helpers
 
@@ -230,10 +219,7 @@ pygndc viewer
 pygndc viewer -i satellite.gndc
 ```
 
-The viewer supports single- and multi-chunk files and uses native WGPU by default.
-Use **Tools > WGPU Adapter** before opening a file to select a particular GPU. Files
-created by earlier encoder generations remain readable. Running `pygndc viewer`
-opens an empty viewer; `-i` optionally opens a container after startup.
+Run `pygndc viewer` to open the viewer. Choose **Tools > WGPU Adapter** to select a GPU before opening a file. Use `-i` to open a file at startup.
 
 ## 9. Command-Line Examples
 
@@ -281,20 +267,3 @@ window = reader.reconstruct_window(
 series = reader.reconstruct_pixel_series(row=140, col=200)
 reader.reset()
 ```
-
-## 11. Container Layout
-
-A v1.0 or v0.9 `.gndc` file is a ZIP STORE container with dataset metadata, a chunk manifest,
-one or more neural chunk models, and optional sidecars.
-
-| Entry             | Purpose                                                    |
-| ----------------- | ---------------------------------------------------------- |
-| `meta.json`       | Shape, axes, CRS, transform, bands, and time metadata      |
-| `manifest.json`   | Chunk bounds and file names                                |
-| `chunks/*.gndcc`  | Quantized model weights, mask, and optional residual track |
-| `preview.png`     | Optional low-resolution overview                           |
-| `metrics.json`    | Optional encoding-quality metrics                          |
-| `provenance.json` | Optional provenance record                                 |
-
-Missing spatial chunks reconstruct as NoData. Individual chunks may use different
-model sizes while remaining accessible through one dataset-level API.
