@@ -1,7 +1,7 @@
 # pygndc API Reference
 
 This reference describes the public dataset, reader, encoder, backend-selection, and
-analysis APIs in pygndc 1.0.16.
+analysis APIs in pygndc 1.0.15.
 
 ## 1. Package-Level Functions
 

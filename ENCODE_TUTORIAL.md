@@ -1,7 +1,7 @@
 # GeoNDC 编码器使用教程
 
 本文介绍如何使用 `pygndc` 将 GeoTIFF 影像、遥感时序和复合产品编码为
-`.gndc` 容器。1.0.16 标准 wheel 同时包含编码器和 CPU、WGPU 解码器，
+`.gndc` 容器。1.0.15 标准 wheel 同时包含编码器和 CPU、WGPU 解码器，
 读取无需编码许可，压缩需要有效的编码许可。WGPU 需要兼容的显卡驱动。
 
 预编译包支持 Python 3.10–3.13，平台为 Windows x86-64 和 Linux x86-64
@@ -60,7 +60,7 @@ pip install pygndc
 安装本地 wheel：
 
 ```bash
-pip install pygndc-1.0.16-cp312-cp312-win_amd64.whl
+pip install pygndc-1.0.15-cp312-cp312-win_amd64.whl
 ```
 
 核心依赖包括 `numpy`、`zstandard`、`rasterio`、`pyyaml`、`tqdm`、
@@ -76,7 +76,7 @@ pip install "pygndc[viewer]"
 使用本地 wheel 时：
 
 ```bash
-pip install "pygndc-1.0.16-cp312-cp312-win_amd64.whl[viewer]"
+pip install "pygndc-1.0.15-cp312-cp312-win_amd64.whl[viewer]"
 ```
 
 以上 wheel 文件适用于 Windows x86-64 和 Python 3.12；其他版本应选择对应的文件。

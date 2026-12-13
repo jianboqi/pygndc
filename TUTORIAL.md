@@ -132,7 +132,7 @@ with pygndc.open("satellite.gndc") as dataset:
 `read()` accepts a frame index or an exact timestamp. It preserves the
 observed mask and stored residual corrections.
 
-### Continuous-time reconstruction in 1.0.16
+### Continuous-time reconstruction in 1.0.15
 
 ```python
 with pygndc.open("satellite.gndc") as dataset:

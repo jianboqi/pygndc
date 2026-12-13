@@ -1,6 +1,6 @@
 # Release notes
 
-## 1.0.16 — 2026-12-13
+## 1.0.15 — 2026-12-13
 
 - `compress -i` and `autoparam` target 5% of uncompressed sample bytes by
   default. Use `--ratio 2%` to request a different budget. The generated YAML
@@ -12,9 +12,6 @@
 - Repeated Smooth queries over the same area can reuse cached observations
   and weights. Both CPU and WGPU are supported.
 - Time queries accept ISO strings and Python `datetime` objects.
-
-## 1.0.15 — 2026-12-10
-
 - Hybrid quantization assigns different bit widths to groups of weights
   to reduce file size. Optional residual corrections let you set error
   thresholds for observed pixels.

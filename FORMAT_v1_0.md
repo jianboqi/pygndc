@@ -58,7 +58,7 @@ migration.
 
 ### 2.2 Hybrid mode: `quantization_bit: hybrid`
 
-The automatic planner in pygndc 1.0.16 explicitly selects hybrid quantization.
+The automatic planner in pygndc 1.0.15 explicitly selects hybrid quantization.
 Hand-written YAML with no bit setting uses the numeric default in §2.1.
 
 `hybrid` (alias `mixed`) writes `mixed_per_group_f16dec`. Each group

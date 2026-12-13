@@ -13,14 +13,14 @@ the entire archive. The native CPU and WGPU backends support the same files.
 Reading does not require an encoder license. Compression requires a valid
 encoder license.
 
-## Quick start for 1.0.16
+## Quick start for 1.0.15
 
 Use `python -m pip install -U pygndc` for the latest release on PyPI.
 If you downloaded a wheel, choose the file matching your Python version and platform.
 For example, on Windows x64 with CPython 3.12, run this in the wheel directory.
 
 ```bash
-python -m pip install ./pygndc-1.0.16-cp312-cp312-win_amd64.whl
+python -m pip install ./pygndc-1.0.15-cp312-cp312-win_amd64.whl
 pygndc --version
 ```
 
