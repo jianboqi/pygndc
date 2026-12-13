@@ -2,7 +2,7 @@
 
 This tutorial covers installation, backend selection, metadata, spatial and temporal
 queries, analysis helpers, export, and the desktop viewer. For the container specification, see
-[FORMAT_SPECIFICATION.md](FORMAT_SPECIFICATION.md).
+[the v1.0 changes](FORMAT_v1_0.md) and [the v0.9 base format](FORMAT_SPECIFICATION.md).
 
 ## 1. Installation
 
@@ -26,26 +26,12 @@ Install the optional viewer dependencies with:
 pip install "pygndc[viewer]"
 ```
 
-### Optional tcnn CUDA runtime
-
-The `tcnn_cuda` integration is included in pygndc, but its external runtime is not.
-To use it, install a CUDA-enabled PyTorch build and compile tiny-cuda-nn's torch
-bindings for the same Python/CUDA environment. Detailed Linux and Windows instructions are available in [GitHub - NVlabs/tiny-cuda-nn: Lightning fast C++/CUDA neural network framework · GitHub](https://github.com/nvlabs/tiny-cuda-nn).
-
-Verify an optional tcnn installation:
-
-```bash
-python -c "import torch, tinycudann; print(torch.cuda.is_available())"
-```
-
 ## 2. Inference Backends
 
 | Mode          | Runtime                | Device                     | Notes                                                 |
 | ------------- | ---------------------- | -------------------------- | ----------------------------------------------------- |
 | `native_wgpu` | Rust/WGPU              | Vulkan, DX12, or Metal GPU | Default; prefers a discrete GPU and falls back to CPU |
 | `native_cpu`  | Rust                   | CPU                        | Portable fallback                                     |
-| `native_cuda` | Built-in NVIDIA runtime | NVIDIA GPU | Requires a compatible NVIDIA driver |
-| `tcnn_cuda`   | PyTorch + tiny-cuda-nn | NVIDIA CUDA GPU            | Optional user-installed runtime                       |
 
 List visible WGPU adapters and select one before the first WGPU reader is created:
 
@@ -85,9 +71,6 @@ Select a backend explicitly when required:
 
 ```python
 with pygndc.open("satellite.gndc", mode="native_cpu") as dataset:
-    frame = dataset.read(time=0)
-
-with pygndc.open("satellite.gndc", mode="tcnn_cuda") as dataset:
     frame = dataset.read(time=0)
 ```
 
@@ -146,18 +129,40 @@ with pygndc.open("satellite.gndc") as dataset:
     rgb = dataset.read(time=0, bands=[2, 1, 0])
 ```
 
-`read()` accepts an integer index or an exact stored timestamp. Use `interpolate()`
-for dates between observations.
+`read()` accepts a frame index or an exact timestamp. It preserves the
+observed mask and stored residual corrections.
 
-### Continuous-time reconstruction
+### Continuous-time reconstruction in 1.0.16
 
 ```python
 with pygndc.open("satellite.gndc") as dataset:
-    frame = dataset.interpolate("2024-06-15 12:00:00")
-    midpoint = dataset.interpolate(0.5, window=(0, 0, 512, 512))
+    observed = dataset.read(0)
+    filled = dataset.interpolate(0)
+    linear = dataset.interpolate(0.5, method="linear")
+    trend = dataset.interpolate("2024-06-15", method="smooth", rowcol=(140, 200))
 ```
 
-A float time is interpreted as normalized model time in `[0, 1]`.
+An integer is a frame index. A float in `[0, 1]` represents normalized time.
+A date-only string selects the first acquisition on that day if present.
+Even an exact time follows the selected curve. To retrieve the original
+decoded observation, call `read()`.
+
+| Method | Behavior |
+| --- | --- |
+| `hermite` (default) | Cubic interpolation of XYT features using up to four valid dates. With two dates it reduces to linear. |
+| `linear` | Blends the two bracketing feature vectors before decoding. The output can be nonlinear in reflectance. |
+| `smooth` | Fits a local trend to decoded multiband observations with a 15-day scale, or 15 frames without timestamps. Isolated peaks and genuine rapid changes can both be attenuated. |
+
+For Linear and Hermite, dynamic masks select valid neighbors per pixel
+within the current temporal chunk and its overlap. A gap on an acquisition
+date can be filled when valid observations bracket it. Outside the bracket
+the decoder uses the learned grid. These methods omit observed residual
+corrections. A static mask only identifies permanently missing pixels.
+
+Smooth uses dates with all bands valid and clamps outside each pixel's
+observed span. It decodes the time stack on the first query. Prefer a window
+or point for interactive work so subsequent dates can reuse cached tiles.
+Pixels with no valid observations remain missing.
 
 ### Point time series
 
@@ -227,10 +232,14 @@ pygndc viewer -i satellite.gndc
 
 The viewer supports single- and multi-chunk files and uses native WGPU by default.
 Use **Tools > WGPU Adapter** before opening a file to select a particular GPU. Files
-created by either native or tcnn encoders are supported. Running `pygndc viewer`
+created by earlier encoder generations remain readable. Running `pygndc viewer`
 opens an empty viewer; `-i` optionally opens a container after startup.
 
 ## 9. Command-Line Examples
+
+Without a date selector, `decompress` exports observed frames as GeoTIFFs.
+`--timestamp` writes a NumPy array. A date range produces GeoTIFFs.
+Both date selectors use interpolation, including on acquisition dates.
 
 ```bash
 # Metadata
@@ -238,9 +247,9 @@ pygndc info satellite.gndc
 
 # Reconstruct stored or interpolated frames
 pygndc decompress -i satellite.gndc -o frames/
-pygndc decompress -i satellite.gndc -o frame.tif --timestamp 2024-06-15
+pygndc decompress -i satellite.gndc -o frame.npy --timestamp 2024-06-15 --method hermite
 pygndc decompress -i satellite.gndc -o frames/ \
-  --start 2024-01-01 --end 2024-12-31 --interval 5
+  --start 2024-01-01 --end 2024-12-31 --interval 5 --method smooth
 
 # Select a decoder
 pygndc decompress -i satellite.gndc -o frames/ --mode native_cpu
@@ -275,7 +284,7 @@ reader.reset()
 
 ## 11. Container Layout
 
-A v0.9 `.gndc` file is a ZIP STORE container with dataset metadata, a chunk manifest,
+A v1.0 or v0.9 `.gndc` file is a ZIP STORE container with dataset metadata, a chunk manifest,
 one or more neural chunk models, and optional sidecars.
 
 | Entry             | Purpose                                                    |

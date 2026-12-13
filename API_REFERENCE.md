@@ -1,7 +1,7 @@
 # pygndc API Reference
 
 This reference describes the public dataset, reader, encoder, backend-selection, and
-analysis APIs in pygndc 1.0.14.
+analysis APIs in pygndc 1.0.16.
 
 ## 1. Package-Level Functions
 
@@ -11,13 +11,13 @@ analysis APIs in pygndc 1.0.14.
 pygndc.open(path: str, mode: str = "native_wgpu") -> GNDCDataset
 ```
 
-Opens a v0.9 `.gndc` container. This is the recommended read API for both single- and
+Opens a v1.0 or v0.9 `.gndc` container. This is the recommended read API for both single- and
 multi-chunk files.
 
 | Parameter | Type  | Default         | Description                                          |
 | --------- | ----- | --------------- | ---------------------------------------------------- |
 | `path`    | `str` | required        | Container path                                       |
-| `mode`    | `str` | `"native_wgpu"` | `native_wgpu`, `native_cpu`, `native_cuda`, or optional `tcnn_cuda` |
+| `mode`    | `str` | `"native_wgpu"` | `native_wgpu` or `native_cpu` |
 
 ```python
 import pygndc
@@ -34,13 +34,20 @@ GNDCCollection(
     *,
     mode="native_wgpu",
     memory_limit=None,
+    cache_limit=None,
     max_open=None,
+    workers=None,
 )
 ```
 
 Presents independently encoded `.gndc` members as one indexed logical cube. The
 collection stores paths and geospatial metadata only; member datasets and neural
 chunks are opened lazily.
+
+By default, up to nine member files remain open. GPU backends use an 8 GiB
+estimated cache budget; CPU caches use up to 8 GiB subject to available memory.
+Models are loaded on demand. Set `cache_limit` and `max_open` explicitly to
+adjust these limits for the query area and hardware.
 
 ```python
 from pygndc import GNDCCollection
@@ -65,8 +72,7 @@ evaluation. Large spatiotemporal windows can be returned block-by-block with
 `stream=True` or written to a memory-mapped `.npy` file through `out=`.
 
 Adding and removing members modifies the in-memory index; `save()` persists the
-change. `remove()` never deletes the underlying `.gndc` file. The default member
-cache retains two datasets in `native_wgpu` mode and eight in `native_cpu` mode.
+change. `remove()` never deletes the underlying `.gndc` file.
 
 
 
@@ -124,8 +130,6 @@ Returns the current process-wide adapter-index preference.
 | ------------- | -------------------- | -------------------------- | ----------------------------------------------------- |
 | `native_wgpu` | Rust/WGPU            | Vulkan, DX12, or Metal GPU | Standard wheel; runtime CPU fallback                  |
 | `native_cpu`  | Rust                 | CPU                        | Standard wheel                                        |
-| `native_cuda` | Built-in NVIDIA runtime | NVIDIA GPU | Requires a compatible NVIDIA driver |
-| `tcnn_cuda`   | PyTorch/tiny-cuda-nn | NVIDIA CUDA GPU            | User-installed PyTorch CUDA and tiny-cuda-nn bindings |
 
 `native_wgpu` prefers a discrete adapter. If WGPU initialization or execution fails,
 the reader or trainer falls back to native CPU and records the fallback reason.
@@ -166,12 +170,11 @@ GNDCDataset(
     mode: str = "native_wgpu",
     *,
     reader_pool=None,
-    max_cached_readers=None,
+    max_cached_readers=9,
     decoder_pool=None,
     prefetch_bytes: int = 0,
     prefetch_depth: int = 2,
     prepare_bytes: int = 0,
-    gpu_quantized_upload: bool = True,
 )
 ```
 
@@ -182,11 +185,10 @@ context manager protocol.
 
 | Parameter | Default | Description |
 |---|---:|---|
-| `max_cached_readers` | `None` | Maximum cached chunk readers. `None` leaves the count unlimited; a supplied `reader_pool` manages its own cache. |
+| `max_cached_readers` | `9` | Maximum cached chunk readers. `None` leaves the count unlimited; a supplied `reader_pool` manages its own cache. |
 | `prefetch_bytes` | `0` | Byte budget for compressed chunks waiting to be consumed by `iter_chunk_readers()`. Zero disables background reads. |
 | `prefetch_depth` | `2` | Maximum number of chunks waiting to be consumed. |
 | `prepare_bytes` | `0` | Estimated buffer budget for preparing one next chunk in the background. Requires positive `prefetch_bytes`; zero reads compressed bytes only. |
-| `gpu_quantized_upload` | `True` | Transfer supported quantized weights directly to a WGPU device. Other devices and unsupported layouts use the compatible loading path. |
 
 Prefetch applies to the explicit chunk iterator, not ordinary `read()` calls:
 
@@ -298,6 +300,7 @@ pixel = dataset.read(time=0, rowcol=(140, 200), bands=[0, 3])
 dataset.interpolate(
     time: Union[int, float, str, datetime],
     *,
+    method="hermite",
     window=None,
     bbox=None,
     rowcol=None,
@@ -309,6 +312,27 @@ dataset.interpolate(
 Reconstructs at continuous model time. A float is interpreted as normalized time in
 `[0, 1]`; strings and datetimes may fall between stored observations. Spatial selector
 and return-shape rules match `read()`.
+
+Every query follows the requested curve, including integer frame indices and exact
+acquisitions. Use `read()` to retain observed masks and residual corrections.
+`hermite` (default) and `linear` interpolate XYT features before decoding. They
+can fill masked pixels on acquisition days where valid neighbors bracket the gap.
+`smooth` fits a local trend to decoded multiband samples (15-day scale, or 15
+frames without timestamps), downweights isolated spikes and can move observed
+values. It clamps outside each pixel's support and requires decoding the time
+series for the requested area. Pixels with no valid samples remain missing.
+Smooth uses samples with all bands valid, then selects the requested output bands.
+The first query decodes the time stack. Subsequent dates can reuse cached tiles
+(up to an estimated 512 MiB per open dataset). The default `native_wgpu` backend
+uses the GPU for confidence weights and local fitting with CPU fallback.
+Use `native_cpu` to force NumPy smoothing.
+
+```python
+with pygndc.open("series.gndc") as ds:
+    observed = ds.read(3)
+    filled = ds.interpolate(3)
+    trend = ds.interpolate(3, method="smooth", window=(0, 0, 256, 256))
+```
 
 ### `series()`
 
@@ -393,8 +417,8 @@ The low-level reader loads one chunk directly. For multi-chunk containers, use
 | Attribute       | Description                   |
 | --------------- | ----------------------------- |
 | `mode`          | Requested mode                |
-| `backend`       | `native` or `tcnn`            |
-| `device`        | `wgpu`, `cpu`, or `cuda`      |
+| `backend`       | `native`                      |
+| `device`        | `wgpu` or `cpu`               |
 | `model`         | Loaded decoder implementation |
 | `model_config`  | Chunk model configuration     |
 | `dataset_meta`  | Chunk metadata                |
@@ -486,6 +510,7 @@ autocompress(
     xy_tile_size=None,
     t_tile_size=None,
     block_size=None,
+    ratio=0.05,
 )
 ```
 
@@ -505,11 +530,19 @@ estimate_config(
     xy_tile_size=None,
     t_tile_size=None,
     block_size=None,
+    ratio=0.05,
 ) -> GNDCConfig
 ```
 
 Returns an editable configuration without training. `dataset_mode` and `layout` are
 used for compound products such as dual-variable multiband archives.
+
+Both planning functions take `ratio` as a fraction of raw sample bytes
+(default `0.05`, equivalent to CLI `--ratio 5%`). Actual output size varies.
+`xy_tile_size` counts pixels and `t_tile_size` counts frames. Use `None` for
+automatic planning or `0` to disable tiling on that axis. `block_size` is
+an integer edge length or a pair `(height, width)`. Pass these options
+before planning so layer resolutions and slot budgets reflect the geometry.
 
 ### `compress()`
 
@@ -534,13 +567,13 @@ Important fields include:
 | Input    | `input_folder`, `dataset_mode`, `layout`, `data_scale`, `input_valid_range`                    |
 | Backend  | `train_mode`, `train_dtype`, `cords_norm_mode`                                                 |
 | Training | `epochs`, `batch_size`, `lr`, `lr_hash`, `train_loss_type`                                     |
-| Model    | `xy_*`, `t_*`, `decoder_hidden`, `n_hidden_layers`, `disable_temporal`                         |
+| Model    | `xy_*`, `xyt_*`, `decoder_hidden`, `n_hidden_layers`, `disable_temporal`                         |
 | Sampling | `importance_sampling`, `imp_alpha`, `imp_warmup_frac`, `imp_refresh_epochs`                    |
 | Chunking | `tiled_enabled`, `xy_tile_size`, `t_tile_size`, `tile_overlap`, `t_tile_overlap`, `block_size` |
-| Output   | `output_model`, `quantization_bit`, `mask_mode`, `save_residuals`, `residual_threshold`        |
+| Output   | `output_model`, `quantization_bit`, `quantization_hybrid_ratio`, `mask_mode`, `save_residuals`, `residual_threshold`        |
 
-`train_mode` accepts `native_wgpu`, `native_cpu`, and `tcnn_cuda`. New configurations
-default to `native_wgpu`, float32 native training, MSE, and `cords_norm_mode=3`.
+`train_mode` accepts `native_wgpu` and `native_cpu`. Automatic planning selects
+`native_wgpu`, `train_dtype="auto"`, MSE, `cords_norm_mode=3` and hybrid quantization.
 
 ### `GNDCCompressor`
 
@@ -554,7 +587,6 @@ GNDCCompressor(
 ```
 
 Low-level encoder for applications that manage loading and training stages directly.
-When `train_mode="tcnn_cuda"`, construction dispatches to the tcnn implementation.
 
 Primary methods:
 
@@ -585,8 +617,7 @@ compressor.save_chunk_blob(...)
 ```
 
 Native training supports MSE and one Adam learning rate. `lr_hash` is accepted for
-configuration compatibility and is normalized to `lr`. tcnn additionally supports
-separate hash/MLP learning rates and optional alternative losses.
+configuration compatibility and is normalized to `lr`.
 
 ## 6. Licensing API
 
@@ -653,7 +684,7 @@ CoordinateError
 ## 9. Viewer Command
 
 ```bash
-pygndc viewer [--mode native_wgpu|native_cpu|tcnn_cuda] [-i FILE.gndc]
+pygndc viewer [--mode native_wgpu|native_cpu] [-i FILE.gndc]
 ```
 
 Both `--mode` and `-i` are optional. Without `-i`, the command opens an empty viewer

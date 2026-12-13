@@ -1,22 +1,40 @@
 # GeoNDC 编码器使用教程
 
 本文介绍如何使用 `pygndc` 将 GeoTIFF 影像、遥感时序和复合产品编码为
-`.gndc` 容器。1.0.14 标准 wheel 同时包含编码器和 CPU、WGPU、CUDA 解码器；
-PyTorch CUDA 与 tiny-cuda-nn 仅在选择 `tcnn_cuda` 时需要。
+`.gndc` 容器。1.0.16 标准 wheel 同时包含编码器和 CPU、WGPU 解码器，
+读取无需编码许可，压缩需要有效的编码许可。WGPU 需要兼容的显卡驱动。
 
 预编译包支持 Python 3.10–3.13，平台为 Windows x86-64 和 Linux x86-64
 （glibc 2.28 或更新版本）。
 
 ```bash
-pygndc autocompress input.tif -o output.gndc
+pygndc compress -i input.tif -o output.gndc
 ```
 
 需要调整参数时，先导出 YAML，再按配置执行：
 
 ```bash
-pygndc autocompress input.tif --save-config config.yaml
+pygndc autoparam -i input.tif -o config.yaml
 pygndc compress -c config.yaml
 ```
+
+自动规划默认按完整未压缩数据量的 5% 规划容量。可直接调整预算、分块和预测块大小。
+
+```bash
+pygndc compress -i series/ -o series.gndc --ratio 2% --xy-tile-size 1024 --t-tile-size 84 --block-size 2 3
+pygndc autoparam -i series/ -o series.yaml --ratio 2% --xy-tile-size 1024 --t-tile-size 84 --block-size 2 3
+pygndc compress -c series.yaml
+```
+
+空间分块边长按像素计，时间分块长度按帧计。两个分块选项设为 0 时分别关闭对应轴的分块。
+`--block-size` 接收一个正整数或两个正整数（高、宽），默认每次预测一个像素。
+估算基准为宽 × 高 × 帧数 × 波段数 × 输入元素字节数，包含无效像素。
+掩膜、量化和容器开销随数据变化，实际文件可能偏离目标，小图还会受模型最低开销限制。
+
+`--ratio` 只用于规划。生成的 YAML 写入每层槽数上限 `xy_hash_slots`、`xyt_hash_slots`。
+用 `-c` 时在 YAML 内修改槽数、分块与预测块大小，命令行仍可覆盖输入输出路径。
+新版支持旧的 `*_hash_size` 对数配置。使用新槽数的模型需要支持该布局的解码器。
+旧命令 `autocompress` 和 `--save-config` 仍可使用。
 
 ## 1. 后端概览
 
@@ -24,18 +42,12 @@ pygndc compress -c config.yaml
 |---|---|---|---|
 | `native_wgpu` | Vulkan、DX12 或 Metal GPU | 无 | 默认模式；覆盖 NVIDIA、AMD、Intel 与 Apple GPU，失败时回退 native CPU |
 | `native_cpu` | CPU | 无 | 无可用 GPU、服务器兼容模式或功能验证 |
-| `native_cuda` | NVIDIA GPU | 兼容的 NVIDIA 驱动 | 不需要安装 CUDA Toolkit；不可用时回退 CPU |
-| `tcnn_cuda` | NVIDIA CUDA GPU | PyTorch CUDA、CUDA Toolkit、tiny-cuda-nn | NVIDIA 平台上的可选高性能后端 |
 
-这些后端对标准 `hash3d`、无 deformation 的模型写入相同的 GeoNDC v0.9 权重布局。
-这类文件的编码后端不限制解码后端：由 `tcnn_cuda` 编码的文件可以使用
-`native_wgpu` 或 `native_cpu` 解码，反之亦然。tcnn 专有的 latent/deformation
-模型变体不在原生后端的解码范围内。
+两个后端都写入 v1.0 容器，读取时可以切换后端。已有 v0.9 文件仍可读取。
 
 原生后端使用统一 Adam 学习率、float32 计算和 `norm_mode=3`，支持 MSE 和
 MSE_RRMSE 损失。`train_dtype: float16` 可以减少目标数据的显存占用，计算仍使用
 float32。它支持像素分组、重要性采样、空间和时间分块、流式读取及残差修正。
-`tcnn_cuda` 还提供 float16 计算、分离的 hash/MLP 学习率和部分高级模型变体。
 
 ## 2. 安装
 
@@ -48,7 +60,7 @@ pip install pygndc
 安装本地 wheel：
 
 ```bash
-pip install pygndc-1.0.14-cp312-cp312-win_amd64.whl
+pip install pygndc-1.0.16-cp312-cp312-win_amd64.whl
 ```
 
 核心依赖包括 `numpy`、`zstandard`、`rasterio`、`pyyaml`、`tqdm`、
@@ -64,7 +76,7 @@ pip install "pygndc[viewer]"
 使用本地 wheel 时：
 
 ```bash
-pip install "pygndc-1.0.14-cp312-cp312-win_amd64.whl[viewer]"
+pip install "pygndc-1.0.16-cp312-cp312-win_amd64.whl[viewer]"
 ```
 
 以上 wheel 文件适用于 Windows x86-64 和 Python 3.12；其他版本应选择对应的文件。
@@ -74,76 +86,6 @@ pip install "pygndc-1.0.14-cp312-cp312-win_amd64.whl[viewer]"
 ```bash
 python -c "import pygndc, pygndc._native; print(pygndc.__version__)"
 ```
-
-### 2.2 可选安装 tcnn CUDA
-
-`tcnn_cuda` 的 pygndc 适配代码已经包含在 wheel 中。用户需要在同一个 Python
-环境中自行安装 PyTorch CUDA，并从源码编译 tiny-cuda-nn 的 torch bindings。
-
-系统要求：
-
-| 项目 | 要求 |
-|---|---|
-| GPU | NVIDIA，建议计算能力 SM 70 或更高 |
-| 驱动 | 能够运行所选 PyTorch CUDA 版本 |
-| CUDA Toolkit | 提供 `nvcc`，版本应与 PyTorch CUDA 版本兼容 |
-| Linux 编译器 | GCC/G++、CMake、Ninja |
-| Windows 编译器 | Visual Studio 2019/2022 C++ Build Tools、Windows SDK、CMake、Ninja |
-
-先根据 [PyTorch 官方安装说明](https://pytorch.org/get-started/locally/) 安装 CUDA wheel，
-然后验证：
-
-```bash
-python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
-nvcc --version
-```
-
-常见 GPU 架构：
-
-| GPU | `TCNN_CUDA_ARCHITECTURES` |
-|---|---:|
-| RTX 40 系列 | 89 |
-| RTX 30 系列 | 86 |
-| A100 | 80 |
-| RTX 20 系列、T4 | 75 |
-| V100 | 70 |
-
-Linux：
-
-```bash
-sudo apt-get install -y build-essential git cmake ninja-build
-pip install ninja
-export TCNN_CUDA_ARCHITECTURES=89
-pip install "git+https://github.com/NVlabs/tiny-cuda-nn/#subdirectory=bindings/torch"
-```
-
-如果 CUDA Toolkit 不在默认路径：
-
-```bash
-export CUDA_HOME=/usr/local/cuda-12.4
-export PATH="$CUDA_HOME/bin:$PATH"
-export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$LD_LIBRARY_PATH"
-```
-
-Windows 请在 **x64 Native Tools Command Prompt for VS 2022** 中执行：
-
-```bat
-conda activate py312
-cl
-nvcc --version
-set TCNN_CUDA_ARCHITECTURES=89
-pip install ninja
-pip install "git+https://github.com/NVlabs/tiny-cuda-nn/#subdirectory=bindings/torch"
-```
-
-验证 tcnn：
-
-```bash
-python -c "import torch, tinycudann; print(torch.cuda.get_device_name(0))"
-```
-
-如果 `tinycudann` 编译失败，请首先检查 `nvcc`、MSVC/GCC、PyTorch CUDA 大版本和
-`TCNN_CUDA_ARCHITECTURES`。安装 CPU 版 PyTorch 不能使用 `tcnn_cuda`。
 
 ## 3. 编码器授权
 
@@ -207,13 +149,13 @@ WGPU device 在进程内共享，因此应在首次打开 `.gndc` 或开始训�
 单幅影像：
 
 ```bash
-pygndc autocompress input.tif -o output.gndc
+pygndc compress -i input.tif -o output.gndc
 ```
 
 按日期命名的 GeoTIFF 时序目录：
 
 ```bash
-pygndc autocompress series/ -o output.gndc
+pygndc compress -i series/ -o output.gndc
 ```
 
 大量 GeoTIFF 需要反复训练时，可以先转换成 mmap 友好的 NPY 数据集：
@@ -255,15 +197,15 @@ pygndc autocompress input.tif --dry-run
 可直接覆盖的结构参数：
 
 ```bash
-pygndc autocompress input.tif -o output.gndc --block-size 3
-pygndc autocompress input.tif -o output.gndc --xy-tile-size 1800
-pygndc autocompress series/ -o output.gndc --t-tile-size 120
+pygndc compress -i input.tif -o output.gndc --block-size 3
+pygndc compress -i input.tif -o output.gndc --xy-tile-size 1800
+pygndc compress -i series/ -o output.gndc --t-tile-size 120
 ```
 
 ### 5.2 配置驱动编码
 
 ```bash
-pygndc autocompress input.tif --save-config config.yaml
+pygndc autoparam -i input.tif -o config.yaml
 pygndc compress -c config.yaml
 ```
 
@@ -273,7 +215,17 @@ pygndc compress -c config.yaml
 pygndc compress -c config.yaml -i other.tif -o other.gndc
 ```
 
-典型配置：
+#### 如何读懂自动生成的配置
+
+- `--ratio 5%` 表示目标文件约占未压缩样本字节数的 5%。命令行需要百分号，Python 接口使用 `ratio=0.05`。使用 `-c` 时不要再传规划参数。要重新规划，请重新生成 YAML。
+- `train.xy_max_resolution` 的顺序为 X、Y，`train.xyt_max_resolution` 的顺序为 X、Y、时间。规划器按最大分块的宽、高分别除以预测块宽、高并向上取整，时间轴取最大时间块帧数。单帧输入关闭时间分支。
+- 默认每个分支 16 层。各轴起始分辨率由最高分辨率除以 `1.3 ** 15` 后取整，最小为 1。YAML 记录实际起止分辨率和层数，通常无需设置缩放倍率。
+- `train.xy_hash_slots` 和 `train.xyt_hash_slots` 是每层的槽数上限。修改分块或预测块大小时建议重新运行 `autoparam`，使分辨率和容量一起更新。
+- 自动规划使用 `output.quantization_bit: hybrid`。`quantization_hybrid_ratio: 1.1` 以统一 4 位网格载荷为基准，只控制混合量化预算。它与整份文件的 `--ratio` 含义不同。手写 YAML 省略 `quantization_bit` 时采用 8 位。
+- `tv.enabled` 和 `tv.midpoint` 默认关闭。查询时可以直接选择 `hermite`、`linear` 或 `smooth`，无需为切换插值方法重新压缩。
+
+下例只展示部分字段。请保留 `autoparam` 针对输入生成的网格参数，并按实际数据设置波段数和有效范围。
+
 
 ```yaml
 paths:
@@ -287,8 +239,8 @@ data:
   input_valid_range: [0.0, 1.0]
 
 train:
-  mode: native_wgpu          # native_wgpu | native_cpu | tcnn_cuda
-  train_dtype: float32       # tcnn_cuda 可使用 float16
+  mode: native_wgpu          # native_wgpu | native_cpu
+  train_dtype: float32
   train_loss_type: MSE       # MSE | MSE_RRMSE
   cords_norm_mode: 3
   epochs: 30
@@ -301,7 +253,8 @@ train:
   block_size: [1, 1]
 
 output:
-  quantization_bit: 8
+  quantization_bit: hybrid
+  quantization_hybrid_ratio: 1.1
   mask_mode: dynamic
   save_residuals: false
   residual_threshold: 0.005
@@ -315,16 +268,15 @@ tiled:
 ```
 
 `MSE_RRMSE` 对每个波段的 MSE 按该波段目标能量归一化，适合需要平衡低反射率
-波段与高反射率波段相对精度的多光谱数据。Native 和 TCNN 都使用整个训练 chunk
+波段与高反射率波段相对精度的多光谱数据。Native 训练使用整个训练 chunk
 的固定波段能量。普通绝对 RMSE 优先时使用 `MSE`；各波段
 RRMSE 均衡优先时使用 `MSE_RRMSE`。
 
-切换到 tcnn 只需要修改训练后端；模型和容器参数保持不变：
+没有可用 GPU 时切换到 CPU 训练；模型和容器参数保持不变：
 
 ```yaml
 train:
-  mode: tcnn_cuda
-  train_dtype: float16
+  mode: native_cpu
 ```
 
 ### 5.3 大图和长时序
@@ -390,11 +342,10 @@ autocompress("input.tif", "output.gndc")
 先估参再修改：
 
 ```python
-cfg = estimate_config("input.tif", "output.gndc")
+cfg = estimate_config("input.tif", "output.gndc", ratio=0.05,
+                      block_size=(3, 3), xy_tile_size=1800)
 cfg.train_mode = "native_wgpu"
 cfg.epochs = 60
-cfg.block_size = (3, 3)
-cfg.xy_tile_size = 1800
 cfg.save_residuals = True
 compress(cfg)
 ```
@@ -421,16 +372,15 @@ compressor = GNDCCompressor(
 以下结果用于比较当前实现，不代表所有数据和硬件。总编码时间包含影像读取、训练、
 质量评估、量化和容器写入；不包含 residual 与 preview。测试使用 RTX 4080 16 GB、
 Python 3.12，从同一幅 10 波段 Sentinel-2 float32 影像中心裁剪，单 chunk，MSE，
-`norm_mode=3`，batch 192512，固定 2005 步，int8 权重和 dynamic mask。native 使用
-float32；tcnn 使用 float16。
+`norm_mode=3`，batch 192512，固定 2005 步，int8 权重和 dynamic mask。
 
 ### 7.1 编码速度
 
-| 影像尺寸 | 像素数 | `native_wgpu` | `tcnn_cuda` | native / tcnn |
-|---:|---:|---:|---:|---:|
-| 512 × 512 × 10 | 0.26 M | 32.01 s | 27.54 s | 1.16× |
-| 1024 × 1024 × 10 | 1.05 M | 30.44 s | 26.22 s | 1.16× |
-| 2048 × 2048 × 10 | 4.19 M | 32.97 s | 27.15 s | 1.21× |
+| 影像尺寸 | 像素数 | `native_wgpu` |
+|---:|---:|---:|
+| 512 × 512 × 10 | 0.26 M | 32.01 s |
+| 1024 × 1024 × 10 | 1.05 M | 30.44 s |
+| 2048 × 2048 × 10 | 4.19 M | 32.97 s |
 
 固定最小训练步数使这组三种尺寸的训练工作量接近，因此总时间不会随像素数线性增加。
 生产任务启用自动分块后，总时间主要由 chunk 数、模型规模、输出通道数、block size、
@@ -439,17 +389,23 @@ importance refresh 和 residual 扫描共同决定。
 ### 7.2 解码速度
 
 解码测试使用真实的 20 年 MODIS `.gndc`，单帧 7 波段，热启动后取多次运行的最佳值。
-native WGPU 与 tcnn 使用同一张 RTX 4080；native CPU 使用测试主机 CPU。
+native WGPU 使用 RTX 4080；native CPU 使用测试主机 CPU。
 
-| 窗口 | `tcnn_cuda` | `native_wgpu` | `native_cpu` |
-|---:|---:|---:|---:|
-| 256 × 256 × 7 | 15.06 ms | 10.97 ms | 41.11 ms |
-| 512 × 512 × 7 | 47.15 ms | 44.89 ms | 131.21 ms |
-| 1024 × 1024 × 7 | 159.72 ms | 174.04 ms | 476.34 ms |
-| 2400 × 2400 × 7 | 780.19 ms | 868.27 ms | 2482.84 ms |
+| 窗口 | `native_wgpu` | `native_cpu` |
+|---:|---:|---:|
+| 256 × 256 × 7 | 10.97 ms | 41.11 ms |
+| 512 × 512 × 7 | 44.89 ms | 131.21 ms |
+| 1024 × 1024 × 7 | 174.04 ms | 476.34 ms |
+| 2400 × 2400 × 7 | 868.27 ms | 2482.84 ms |
 
 首次打开还包括容器 metadata、mask、权重上传和 pipeline 初始化，因此冷启动时间不应与
 表中的热解码时间直接比较。
+
+### CPU 量化与分块保存
+
+模型权重的混合位宽分配、整数和 FP16 量化、位打包与权重区拼接均由 Rust 扩展完成。安装对应版本的 wheel 即可使用。编码端不再回退到 Python 量化，已有文件的解码格式保持不变。混合量化的敏感度探测默认在 WGPU 上同时保留原始网格与 INT4 反量化网格，每个网格参数约多占 4 字节显存。设备绑定容量不足时会回到逐区间加载模式。显存紧张时可设置 `PYGNDC_RESIDENT_PROBE=0` 主动关闭双份权重常驻。
+
+WGPU 多块编码默认在训练线程导出权重，再由一个后台线程保存上一块，同时训练下一块。单块和 CPU 训练仍同步保存。后台保存会额外保留一块的主机数据，质量检查也可能占用显存。内存紧张时可设置环境变量 `PYGNDC_PIPELINE_SAVE=0` 关闭重叠保存。
 
 ## 8. 解码与 Viewer
 
@@ -463,13 +419,22 @@ with pygndc.open("output.gndc") as dataset:
     patch = dataset.read(time=0, window=(0, 0, 512, 512))
 ```
 
+对于时间序列，`read(0)` 保留第 0 帧的掩膜和残差修正。`interpolate(0)` 在同一天也会走插值流程，可用有效的前后观测填补缺口。整数表示帧索引，浮点数表示归一化时间。
+
+```python
+with pygndc.open("series.gndc") as dataset:
+    observed = dataset.read(0, rowcol=(0, 0))
+    filled = dataset.interpolate(0, rowcol=(0, 0))
+    linear = dataset.interpolate(0.5, method="linear", rowcol=(0, 0))
+    trend = dataset.interpolate(0.5, method="smooth", rowcol=(0, 0))
+```
+
+默认 `hermite` 使用三次曲线，`linear` 使用线性权重，两者都在解码前插值特征。`smooth` 对解码观测拟合平滑趋势，可能削弱真实突变。首次查询会读取所选区域的时间序列，建议先在小窗口试用。
+
 显式选择后端：
 
 ```python
 with pygndc.open("output.gndc", mode="native_cpu") as dataset:
-    frame = dataset.read(time=0)
-
-with pygndc.open("output.gndc", mode="tcnn_cuda") as dataset:
     frame = dataset.read(time=0)
 ```
 
@@ -484,9 +449,8 @@ pygndc viewer -i output.gndc
 不带 `-i` 时打开空 viewer，再通过 **File > Open** 选择文件；带 `-i` 时会在窗口
 启动后自动打开指定容器。
 
-viewer 默认使用 native WGPU，并支持多 chunk 容器。安装了 tcnn 运行时后，也可以在
-Python reader 中显式选择 `tcnn_cuda`。对于标准 hash3d 模型，编码 backend 与解码
-backend 无需相同。
+viewer 默认使用 native WGPU，并支持多 chunk 容器。对于标准 hash3d 模型，编码
+backend 与解码 backend 无需相同。
 
 ## 9. 常见问题
 
@@ -500,11 +464,6 @@ backend 无需相同。
 在首次创建 reader/trainer 前执行 `pygndc.set_wgpu_adapter("NVIDIA")`、
 `pygndc.set_wgpu_adapter("AMD")` 或更具体的显卡名称。
 多张同型号显卡使用 `pygndc.set_wgpu_adapter_index(index)`。
-
-### `tcnn_cuda` 提示缺少模块怎么办？
-
-确认当前 Python 环境能够同时导入 `torch` 和 `tinycudann`，并且
-`torch.cuda.is_available()` 为 `True`。tiny-cuda-nn 必须针对当前 PyTorch/CUDA 环境编译。
 
 ### Viewer 提示缺少 matplotlib 或 Pillow
 

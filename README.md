@@ -7,40 +7,64 @@ documented file format for compressed, queryable geospatial time-series data.
 
 ## What is GeoNDC?
 
-GeoNDC represents an Earth-observation archive as a compact neural data cube.
-A `.gndc` file supports spatial, temporal, and point queries without restoring
-the complete source archive first.
+GeoNDC compresses a GeoTIFF or a time series of aligned images into a
+`.gndc` file. Read a pixel, window, frame or time series without unpacking
+the entire archive. The native CPU and WGPU backends support the same files.
+Reading does not require an encoder license. Compression requires a valid
+encoder license.
 
-Key capabilities include:
+## Quick start for 1.0.16
 
-- continuous-time reconstruction;
-- point, window, frame, and time-series queries;
-- native CPU, WGPU (Vulkan, DirectX 12, or Metal), and NVIDIA CUDA execution;
-- compact storage for long satellite-image time series;
-- geospatial metadata, masks, residual correction, and tiled containers.
-
-## Installation
-
-Install the precompiled binary wheel from PyPI:
+Use `python -m pip install -U pygndc` for the latest release on PyPI.
+For a local build, choose the wheel matching your Python version and platform.
+For example, on Windows x64 with CPython 3.12, run this in the wheel directory.
 
 ```bash
-pip install pygndc
+python -m pip install ./pygndc-1.0.16-cp312-cp312-win_amd64.whl
+pygndc --version
 ```
 
-Prebuilt packages support Python 3.10–3.13 on Windows x86-64 and Linux x86-64
-with glibc 2.28 or newer.
+### Compress a time series
 
-## Changes in 1.0.14
+With an encoder license, use the first command for automatic planning.
+The second example requests a smaller model. For detailed control, generate
+the YAML, edit it, then run the last command.
 
-- Faster encoder startup and more efficient GPU training.
-- Lower memory use when reading masks and residual corrections from large archives.
-- Faster loading of supported quantized models and repeated queries to the same date.
+```bash
+pygndc compress -i series/ -o series.gndc
+pygndc compress -i series/ -o compact.gndc --ratio 2%
+pygndc autoparam -i series/ -o series.yaml --ratio 5% --xy-tile-size 1024 --block-size 1
+pygndc compress -c series.yaml -o tuned.gndc
+```
 
-Existing `.gndc` files remain supported. See [release notes](CHANGELOG.md).
+The planner targets 5% of the uncompressed sample bytes by default.
+Masks, quantization, residuals and container overhead affect the final size.
+`--xy-tile-size` and `--t-tile-size` split the input into spatial and temporal
+chunks. `--block-size` controls how many pixels a single model prediction covers.
+
+### Read observations or evaluate a curve
+
+```python
+import pygndc
+
+with pygndc.open("series.gndc") as ds:
+    observed = ds.read(0)
+    filled = ds.interpolate(0)
+    linear = ds.interpolate(0.5, method="linear")
+    smooth = ds.interpolate(0.5, method="smooth", rowcol=(0, 0))
+```
+
+**Changed in 1.0.16.** Use `read()` for the stored mask and residual corrections.
+`interpolate()` always evaluates the selected curve, even on acquisition dates.
+Integers select frames. Floats such as `0.5` select normalized time.
+Hermite is the default. Linear and Hermite interpolate features before decoding.
+Smooth fits a trend to decoded observations and may suppress real rapid changes
+as well as outliers. Existing v0.9 and v1.0 files remain readable.
 
 ## Documentation
 
-- [Format specification](FORMAT_SPECIFICATION.md)
+- [Release notes](CHANGELOG.md)
+- [Format v1.0 changes](FORMAT_v1_0.md) and [v0.9 base specification](FORMAT_SPECIFICATION.md)
 - [Reader and analysis tutorial](TUTORIAL.md) — task-oriented installation,
   reading, analysis, export, and CLI examples
 - [Encoder usage guide](ENCODE_TUTORIAL.md) — licensed encoding workflows and
@@ -48,9 +72,16 @@ Existing `.gndc` files remain supported. See [release notes](CHANGELOG.md).
 - [Python API reference](API_REFERENCE.md) — concise function, class, parameter,
   and return-value reference
 
-## License
+## Source and distribution model
 
-See [LICENSE.md](LICENSE.md) for terms of use.
+This repository publishes the GeoNDC format specification and user
+documentation. It does not contain the implementation source code.
+
+The `pygndc` wheel is distributed as proprietary binary software. Publishing
+the format specification does not place the binary SDK or its implementation
+under an open-source license.
+
+See [LICENSE.md](LICENSE.md) for the documentation and software notices.
 
 ## Online viewer and sample data
 
