@@ -11,8 +11,8 @@ coordinates inside a chunk; chunks may be sparsely populated (some
 regions can be skipped — they return NaN) and may be split along any
 axis (spatial, temporal, or both).
 
-**Status:** Pre-release. Format is frozen at this version for v0.9.x point
-releases; breaking changes go to v1.0.
+This specification defines the v0.9 container. For v1.0 files, also apply
+the [v1.0 extensions](FORMAT_v1_0.md).
 
 **Scope:** Defines the byte-level layout of `.gndc` files (the user-facing
 container) and `.gndcc` files (chunks inside the container). Goal: a
@@ -658,7 +658,7 @@ without a full-frame `unpackbits` (no `O(H*W*C)` work per frame).
 > Format note: files written before this revision stored a packed-bool
 > **bitmap** in the position field instead (same surrounding layout). The two
 > are not self-describing — a reader decodes whichever its version expects;
-> bitmap files must be transcoded (`scripts/transcode_residual_delta.py`).
+> convert bitmap positions to delta-coded positions before using a reader that expects deltas.
 
 Empty frames (no outliers) write a chunk with `pos_len=0`,
 `vals_count_in_frame=0`, `vals_len=0`, and `frame_scale=1.0`.
@@ -769,7 +769,7 @@ An encoder MAY:
 
 ## 9. Reference values
 
-The first official v0.9 product (HiGLASS LAI+FPAR n042e117) has:
+Example v0.9 container for HiGLASS LAI and FPAR (tile n042e117)
 
 - shape: `(438, 5401, 5401, 2)`
 - chunks: 16 (4×4 spatial, single temporal chunk covering full series)
@@ -784,7 +784,7 @@ The first official v0.9 product (HiGLASS LAI+FPAR n042e117) has:
 | Version | Compatibility               |
 |---------|-----------------------------|
 | 0.9.x   | Frozen; bug fixes only.     |
-| 1.0     | First stable release. May break 0.9 if needed; will be a deliberate decision. |
+| 1.0     | Adds group quantization and packed weights. A v1.0 reader also accepts v0.9 files. |
 | ≥ 1.0   | Backward compatible within major version. |
 
 Readers SHOULD check `version` and reject `version` strings whose major
@@ -857,14 +857,13 @@ audit trail and reproducibility. Minimal recommended schema:
   "version": "0.9",
   "encoder": {
     "name":    "pygndc",
-    "version": "1.0.3",
-    "commit":  "f680aaf"
+    "version": "1.0.3"
   },
   "created":  "2026-05-31T15:30:00Z",
   "duration_seconds": 2940,
 
   "source": {
-    "uri":      "F:/NDC-Data/NDC_Datasets/HiGLASS_LAI_FPAR/n042e117/",
+    "uri":      "./data/n042e117/",
     "format":   "GeoTIFF LZW (uint8)",
     "n_files":  12,
     "checksum": null

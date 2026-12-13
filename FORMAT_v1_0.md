@@ -61,19 +61,11 @@ migration.
 The automatic planner in pygndc 1.0.16 explicitly selects hybrid quantization.
 Hand-written YAML with no bit setting uses the numeric default in §2.1.
 
-`hybrid` (alias `mixed`) writes `mixed_per_group_f16dec`: every group keeps
-the group-wise scale scheme, but each group carries its **own** bit width
-from {0,4,5,6,8}, chosen at save time by a rate-distortion allocation. Per-group weight-domain
-distortion at each width is weighted by a save-time-probed output
-sensitivity (decile strata of group max|w|; near-dead groups measure
-near-zero sensitivity and get pruned). Width `0` marks a **pruned group**:
-the decoder emits exact zeros, the payload occupies 0 bytes, and the scale
-slot is kept at 1.0. A Lagrangian pass spends a budget of
-`quantization_hybrid_ratio` × uniform-int4 grid payload, then fills
-leftover budget globally on the best marginal gain-per-byte upgrades
-(upgrades with non-positive measured gain are never bought).
+`hybrid` (alias `mixed`) writes `mixed_per_group_f16dec`. Each group
+stores a bit width from {0, 4, 5, 6, 8}. A width of 0 represents an
+all-zero group with no payload bytes and a scale of 1.0.
 
-Config knobs (both optional, `output:` section):
+Optional settings in the `output` section
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -95,14 +87,8 @@ byte carries zero pad bits (for `group_size` 128 full groups are exactly
 count). Component payloads are padded to an even byte count like other
 v1.0 modes. `group_size` in JSON keeps its usual meaning.
 
-Read path: quantized weights are **native-only**. The native CPU/WGPU
-decoders ingest the mode as recipe segment **kind 7** (§5), with the
-per-group bit-width table uploaded as a third parallel buffer next to
-the scales. Readers never silently fall back to the Python decoder:
-when the installed native build cannot ingest a file (older binding
-without the `widths` parameter, or a native build predating width-0
-support), loading raises a `DecompressionError` carrying the native
-rejection reason.
+To decode mixed-width groups, supply the bit widths and scales in the
+same group order. See section 5 for the segment layout.
 
 ## 3. Weights blob layout (group modes)
 
@@ -127,7 +113,7 @@ base_i = sum(ceil(sizes[i'] / group_size) for i' < i)
 w      = q_j / scale_table[base_i + g]
 ```
 
-Quantization formula (unchanged from v0.9 / experiments):
+Quantization uses the following per-group scale.
 `qmax = 2**(bits-1) - 1`, `scale = qmax / (max|w| + 1e-9)` per group
 (zero-padded tail; padded positions dequantize to 0), `q = round(w*scale)`
 clipped to `[-qmax, qmax]`.
@@ -180,14 +166,7 @@ LSB-first two's-complement bits at `group_start * 8 + (j mod group_size)
 * bits`, multiplied by the group's scale multiplier. Width 0 (pruned
 group) occupies zero payload bytes and the native decoders emit exact
 zeros for it; widths outside {0, 4, 5, 6, 8} are rejected at upload.
-Native builds predating width-0 support reject 0 at upload and loading
-raises a `DecompressionError` (no silent Python-decode fallback).
-
-The Python binding adds `group_size=0, scales=None, widths=None`
-parameters; defaults reproduce legacy behaviour bit-for-bit. An old
-native build rejects new recipes (TypeError on the extra parameter) and
-the reader surfaces that as a `DecompressionError` — there is no silent
-fallback to Python decoding.
+Readers without support for zero-width groups cannot decode these files.
 
 ## 6. Compatibility matrix
 

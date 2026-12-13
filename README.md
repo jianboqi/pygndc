@@ -16,7 +16,7 @@ encoder license.
 ## Quick start for 1.0.16
 
 Use `python -m pip install -U pygndc` for the latest release on PyPI.
-For a local build, choose the wheel matching your Python version and platform.
+If you downloaded a wheel, choose the file matching your Python version and platform.
 For example, on Windows x64 with CPython 3.12, run this in the wheel directory.
 
 ```bash
@@ -26,13 +26,16 @@ pygndc --version
 
 ### Compress a time series
 
-With an encoder license, use the first command for automatic planning.
-The second example requests a smaller model. For detailed control, generate
-the YAML, edit it, then run the last command.
+Place aligned, dated GeoTIFFs in `series/`. Choose one of the following workflows.
 
 ```bash
+# Use the default size budget
 pygndc compress -i series/ -o series.gndc
+
+# Request a smaller file
 pygndc compress -i series/ -o compact.gndc --ratio 2%
+
+# Generate a configuration, edit it, then compress
 pygndc autoparam -i series/ -o series.yaml --ratio 5% --xy-tile-size 1024 --block-size 1
 pygndc compress -c series.yaml -o tuned.gndc
 ```
@@ -54,7 +57,7 @@ with pygndc.open("series.gndc") as ds:
     smooth = ds.interpolate(0.5, method="smooth", rowcol=(0, 0))
 ```
 
-**Changed in 1.0.16.** Use `read()` for the stored mask and residual corrections.
+Use `read()` for the stored mask and residual corrections.
 `interpolate()` always evaluates the selected curve, even on acquisition dates.
 Integers select frames. Floats such as `0.5` select normalized time.
 Hermite is the default. Linear and Hermite interpolate features before decoding.

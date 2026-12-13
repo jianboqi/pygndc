@@ -18,7 +18,7 @@ pygndc autoparam -i input.tif -o config.yaml
 pygndc compress -c config.yaml
 ```
 
-自动规划默认按完整未压缩数据量的 5% 规划容量。可直接调整预算、分块和预测块大小。
+默认目标大小为未压缩数据量的 5%。可直接调整预算、分块和预测块大小。
 
 ```bash
 pygndc compress -i series/ -o series.gndc --ratio 2% --xy-tile-size 1024 --t-tile-size 84 --block-size 2 3
@@ -33,7 +33,7 @@ pygndc compress -c series.yaml
 
 `--ratio` 只用于规划。生成的 YAML 写入每层槽数上限 `xy_hash_slots`、`xyt_hash_slots`。
 用 `-c` 时在 YAML 内修改槽数、分块与预测块大小，命令行仍可覆盖输入输出路径。
-新版支持旧的 `*_hash_size` 对数配置。使用新槽数的模型需要支持该布局的解码器。
+仍可读取使用 `*_hash_size` 的旧配置。分享新文件前，请确认接收方的解码器支持 v1.0 格式。
 旧命令 `autocompress` 和 `--save-config` 仍可使用。
 
 ## 1. 后端概览
@@ -367,45 +367,17 @@ compressor = GNDCCompressor(
 )
 ```
 
-## 7. 性能参考
+## 7. 大幅影像与长时间序列
 
-以下结果用于比较当前实现，不代表所有数据和硬件。总编码时间包含影像读取、训练、
-质量评估、量化和容器写入；不包含 residual 与 preview。测试使用 RTX 4080 16 GB、
-Python 3.12，从同一幅 10 波段 Sentinel-2 float32 影像中心裁剪，单 chunk，MSE，
-`norm_mode=3`，batch 192512，固定 2005 步，int8 权重和 dynamic mask。
+### 控制内存和显存用量
 
-### 7.1 编码速度
+- 空间范围大时，先设置 `--xy-tile-size 1024`。若内存仍不足，可继续减小边长。分块越小，通常需要训练和保存的模型越多。
+- 时间序列很长时，使用 `--t-tile-size` 按帧分段。使用 Linear 或 Hermite 填补缺口时，分段边界附近可用的观测可能减少。可在配置中增加 `tiled.t_overlap`，让相邻分段共享部分观测。
+- 分块保存时内存不足，可在启动编码前设置环境变量 `PYGNDC_PIPELINE_SAVE=0`。混合量化时显存不足，可尝试 `PYGNDC_RESIDENT_PROBE=0`。这两项设置可能延长编码时间。
 
-| 影像尺寸 | 像素数 | `native_wgpu` |
-|---:|---:|---:|
-| 512 × 512 × 10 | 0.26 M | 32.01 s |
-| 1024 × 1024 × 10 | 1.05 M | 30.44 s |
-| 2048 × 2048 × 10 | 4.19 M | 32.97 s |
+### 评估压缩效果
 
-固定最小训练步数使这组三种尺寸的训练工作量接近，因此总时间不会随像素数线性增加。
-生产任务启用自动分块后，总时间主要由 chunk 数、模型规模、输出通道数、block size、
-importance refresh 和 residual 扫描共同决定。
-
-### 7.2 解码速度
-
-解码测试使用真实的 20 年 MODIS `.gndc`，单帧 7 波段，热启动后取多次运行的最佳值。
-native WGPU 使用 RTX 4080；native CPU 使用测试主机 CPU。
-
-| 窗口 | `native_wgpu` | `native_cpu` |
-|---:|---:|---:|
-| 256 × 256 × 7 | 10.97 ms | 41.11 ms |
-| 512 × 512 × 7 | 44.89 ms | 131.21 ms |
-| 1024 × 1024 × 7 | 174.04 ms | 476.34 ms |
-| 2400 × 2400 × 7 | 868.27 ms | 2482.84 ms |
-
-首次打开还包括容器 metadata、mask、权重上传和 pipeline 初始化，因此冷启动时间不应与
-表中的热解码时间直接比较。
-
-### CPU 量化与分块保存
-
-模型权重的混合位宽分配、整数和 FP16 量化、位打包与权重区拼接均由 Rust 扩展完成。安装对应版本的 wheel 即可使用。编码端不再回退到 Python 量化，已有文件的解码格式保持不变。混合量化的敏感度探测默认在 WGPU 上同时保留原始网格与 INT4 反量化网格，每个网格参数约多占 4 字节显存。设备绑定容量不足时会回到逐区间加载模式。显存紧张时可设置 `PYGNDC_RESIDENT_PROBE=0` 主动关闭双份权重常驻。
-
-WGPU 多块编码默认在训练线程导出权重，再由一个后台线程保存上一块，同时训练下一块。单块和 CPU 训练仍同步保存。后台保存会额外保留一块的主机数据，质量检查也可能占用显存。内存紧张时可设置环境变量 `PYGNDC_PIPELINE_SAVE=0` 关闭重叠保存。
+建议先选一块包含典型地物和缺失区域的样本，使用相同输入比较不同的 `--ratio`。记录文件大小和总耗时，再用 `read()` 检查有效观测像元的重建误差。用 `interpolate()` 查看缺失日期时，请将估算结果与实测值区分开。
 
 ## 8. 解码与 Viewer
 
@@ -449,8 +421,7 @@ pygndc viewer -i output.gndc
 不带 `-i` 时打开空 viewer，再通过 **File > Open** 选择文件；带 `-i` 时会在窗口
 启动后自动打开指定容器。
 
-viewer 默认使用 native WGPU，并支持多 chunk 容器。对于标准 hash3d 模型，编码
-backend 与解码 backend 无需相同。
+查看器默认使用 WGPU，支持分块文件。可以在 CPU 上读取由 GPU 压缩的文件。
 
 ## 9. 常见问题
 

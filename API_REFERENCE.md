@@ -53,8 +53,7 @@ adjust these limits for the query area and hardware.
 from pygndc import GNDCCollection
 
 collection = GNDCCollection(mode="native_cpu")
-collection.add(r"Y:\_GNDC\outputs\*.gndc")
-collection.remove("obsolete_member")
+collection.add("data/*.gndc")
 collection.save("higlass_china.gndc-collection.json")
 
 collection = GNDCCollection.load("higlass_china.gndc-collection.json")
@@ -154,13 +153,9 @@ data:
   dataset_mode: npy
 ```
 
-NPY inputs support the same `xy_tile_size`, `t_tile_size`, overlap, block, Native, and
-TCNN training paths as standard TIF inputs.
-
-The encoder accepts `train_loss_type: MSE_RRMSE` for band-wise relative MSE. Native and
-TCNN derive fixed mean-one output weights from the complete chunk's per-band target energy.
-This objective balances per-band RRMSE and is
-useful when low-energy bands would otherwise be underweighted by ordinary MSE.
+NPY and GeoTIFF inputs support the same spatial and temporal tiling, overlap
+and block settings on CPU and WGPU. Use `train_loss_type: MSE_RRMSE` to
+balance relative errors across bands with different signal levels.
 
 ## 3. `GNDCDataset`
 
