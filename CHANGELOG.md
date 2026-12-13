@@ -4,6 +4,9 @@
 
 - Community encoding is now available for noncommercial use without a
   license file. Run `pygndc license status` to check the active mode.
+- GeoTIFF series now require a valid, unique acquisition time for each
+  frame. Compression lists missing, invalid or duplicate dates before
+  training. A single image still works without a date.
 
 ## 1.0.15 — 2026-12-13
 

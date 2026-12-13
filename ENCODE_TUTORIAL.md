@@ -138,7 +138,13 @@ Compress one image.
 pygndc compress -i input.tif -o output.gndc
 ```
 
-Compress a folder of GeoTIFFs named by date.
+A single image needs no date. For a time series, put a valid date in every
+filename, such as `S2_20240101.tif` or `S2_2024-01-01.tif`. For multiple
+acquisitions on the same day, include distinct times such as
+`S2_D20240101T103000_B02.tif` and `S2_D20240101T143000_B02.tif`.
+For Sentinel-2 names with multiple `YYYYMMDDTHHMMSS` fields, the first one is used.
+Files are sorted by acquisition time. Missing or invalid dates and duplicate
+timestamps stop compression before training and list the affected files.
 
 ```bash
 pygndc compress -i series/ -o output.gndc

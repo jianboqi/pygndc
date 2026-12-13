@@ -138,7 +138,11 @@ pygndc.set_wgpu_adapter(None)
 pygndc compress -i input.tif -o output.gndc
 ```
 
-按日期命名的 GeoTIFF 时序目录：
+单幅影像的文件名可以不含日期。压缩时间序列时，每个文件名都要包含有效日期，例如
+`S2_20240101.tif` 或 `S2_2024-01-01.tif`。同一天有多次观测时，请在文件名中写明不同的采集时间，例如
+`S2_D20240101T103000_B02.tif` 和 `S2_D20240101T143000_B02.tif`。
+哨兵 2 文件名中出现多个 `YYYYMMDDTHHMMSS` 时间戳时，取第一个。
+程序会按采集时间排序。日期缺失、日期无效或时间戳重复时，程序会在训练前停止并列出相关文件。
 
 ```bash
 pygndc compress -i series/ -o output.gndc
